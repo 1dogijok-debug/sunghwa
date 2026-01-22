@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>📦 물류 입출고 관리 (날짜 완전 교정)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <style>
+        body { font-family: 'Malgun Gothic', sans-serif; background: #f0f2f5; margin: 0; padding: 20px; }
+        .container { max-width: 1400px; margin: 0 auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }
+        .filter-group { display: flex; gap: 10px; margin-bottom: 20px; justify-content: center; }
+        .btn { padding: 12px 25px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 16px; transition: 0.2s; }
+        .btn-all { background: #6c757d; color: white; }
+        .btn-in { background: #1a73e8; color: white; }
+        .btn-out { background: #d93025; color: white; }
+        .active { outline: 3px solid #000; outline-offset: 2px; }
+        .stats-bar { background: #e7f1ff; padding: 15px; border-radius: 8px; margin-bottom: 15px; font-weight: bold; color: #0056b3; display: flex; gap: 30px; justify-content: center; }
+        .search-box { width: 100%; padding: 15px; border: 2px solid #ddd; border-radius: 8px; font-size: 16px; margin-bottom: 15px; box-sizing: border-box; }
+        .table-wrapper { overflow-y: auto; max-height: 60vh; border: 1px solid #eee; border-radius: 8px; }
+        table { width: 100%; border-collapse: collapse; min-width: 1100px; }
+        th { background: #f8f9fa; padding: 12px; position: sticky; top: 0; border-bottom: 2px solid #dee2e6; z-index: 10; cursor: pointer; }
+        td { padding: 10px; border-bottom: 1px solid #eee; text-align: center; font-size: 13px; }
+        .out-row { color: #d93025; font-weight: bold; }
+        .in-row { color: #1a73e8; font-weight: bold; }
+        .num { text-align: right; font-family: 'Consolas', monospace; padding-right: 15px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2 style="text-align: center;">📋 물류 통합 관리 (날짜/입출고 완벽 교정)</h2>
+
+    <div style="background: #fffbe6; border: 1px dashed #ffe58f; padding: 15px; text-align: center; margin-bottom: 20px; border-radius: 8px;">
+        <input type="file" id="csvFileInput" accept=".csv">
+    </div>
+
+    <div class="filter-group">
+        <button class="btn btn-all active" onclick="setFilter('전체', this)">전체보기</button>
+        <button class="btn btn-in" onclick="setFilter('입고', this)">📥 입고만</button>
+        <button class="btn btn-out" onclick="setFilter('출고', this)">📤 출고만</button>
+    </div>
+
+    <div id="statsArea" class="stats-bar">파일을 선택해주세요.</div>
+    <input type="text" id="searchInput" class="search-box" oninput="handleSearch()" placeholder="검색어 또는 날짜(2026-01) 입력...">
+
+    <div class="table-wrapper" id="scrollContainer">
+        <table>
+            <thead>
+                <tr>
+                    <th onclick="toggleSort()">수불일자 ↕</th><th>구분</th><th>코드</th><th>품목명</th><th>수량</th><th>단가</th><th>금액</th><th>거래처</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    let allData = [];
+    let filteredData = [];
+    let currentCategory = '전체';
+    let currentLimit = 50;
+    let isAsc = false; // 기본 최신순 정렬
+
+    // 💡 엑셀 숫자 날짜 및 일반 날짜를 모두 잡아내는 강력한 교정 함수
+    function fixDate(val) {
+        if (!val) return "0000-00-00";
+        let date;
+        
+        if (!isNaN(val) && val > 30000) { // 엑셀 숫자 형식일 때
+            date = new Date(Math.round((val - 25569) * 86400 * 1000));
+        } else {
+            date = new Date(val);
+        }
+
+        if (isNaN(date.getTime())) return val;
+
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, '0');
+        const d = String(date.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    function toNum(val) {
+        if (!val) return 0;
+        return Number(String(val).replace(/[^0-9.-]+/g, ""));
+    }
+
+    document.getElementById('csvFileInput').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: function(results) {
+                // 1. 날짜 교정 및 정렬
+                allData = results.data.map(item => ({
+                    ...item,
+                    '수불일자': fixDate(item['수불일자'])
+                })).sort((a, b) => new Date(b['수불일자']) - new Date(a['수불일자'])); // 기본 내림차순(최신순)
+                
+                applyFilter();
+            }
+        });
+    });
+
+    function toggleSort() {
+        isAsc = !isAsc;
+        filteredData.sort((a, b) => {
+            return isAsc ? new Date(a['수불일자']) - new Date(b['수불일자']) : new Date(b['수불일자']) - new Date(a['수불일자']);
+        });
+        renderTable();
+    }
+
+    function setFilter(category, btn) {
+        currentCategory = category;
+        document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyFilter();
+    }
+
+    function handleSearch() { applyFilter(); }
+
+    function applyFilter() {
+        const query = document.getElementById('searchInput').value.toLowerCase();
+        filteredData = allData.filter(r => {
+            const type = String(r['구분'] || '');
+            const matchCategory = (currentCategory === '전체') || type.includes(currentCategory);
+            const matchSearch = Object.values(r).some(v => String(v).toLowerCase().includes(query));
+            return matchCategory && matchSearch;
+        });
+        currentLimit = 50;
+        updateStats();
+        renderTable();
+    }
+
+    function renderTable() {
+        const body = document.getElementById('tableBody');
+        const show = filteredData.slice(0, currentLimit);
+        body.innerHTML = show.map(r => {
+            const type = String(r['구분'] || '');
+            return `
+                <tr class="${type.includes('출고') ? 'out-row' : 'in-row'}">
+                    <td>${r['수불일자']}</td>
+                    <td>${type}</td>
+                    <td>${r['품목코드'] || ''}</td>
+                    <td style="text-align:left"><b>${r['품목명'] || ''}</b></td>
+                    <td class="num">${toNum(r['수량']).toLocaleString()}</td>
+                    <td class="num">${toNum(r['단가']).toLocaleString()}</td>
+                    <td class="num"><b>${toNum(r['금액']).toLocaleString()}</b></td>
+                    <td style="text-align:left">${r['거래처장부'] || ''}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function updateStats() {
+        const totalAmt = filteredData.reduce((sum, r) => sum + toNum(r['금액']), 0);
+        document.getElementById('statsArea').innerHTML = `
+            <span>조회: ${filteredData.length.toLocaleString()}건</span>
+            <span>금액합계: ${totalAmt.toLocaleString()}원</span>
+        `;
+    }
+
+    document.getElementById('scrollContainer').onscroll = function() {
+        if (this.scrollTop + this.clientHeight >= this.scrollHeight - 50) {
+            if (currentLimit < filteredData.length) {
+                currentLimit += 50;
+                renderTable();
+            }
+        }
+    };
+</script>
+</body>
+</html>
